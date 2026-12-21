@@ -1,0 +1,47 @@
+name: Build APK from Telegram ZIP
+
+on:
+  repository_dispatch:
+    types: [build_zip_apk]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download ZIP from Telegram
+        run: |
+          mkdir -p zip_project
+          curl -L "${{ github.event.client_payload.zip_url }}" -o project.zip
+          unzip -o project.zip -d zip_project
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Build Android APK
+        run: |
+          cd zip_project
+          if [ ! -f "gradlew" ]; then
+            SUBDIR=$(find . -maxdepth 2 -name "gradlew" -printf '%h\n' | head -n 1)
+            if [ -n "$SUBDIR" ]; then cd "$SUBDIR"; fi
+          fi
+          chmod +x gradlew
+          ./gradlew assembleDebug
+
+      - name: Send APK back to Telegram
+        run: |
+          APK_PATH=$(find zip_project -name "*.apk" | head -n 1)
+          if [ -z "$APK_PATH" ]; then
+            curl -s -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/sendMessage" \
+              -d chat_id="${{ github.event.client_payload.chat_id }}" \
+              -d text="❌ বিল্ড ফেল হয়েছে! ZIP-এর ভেতর সঠিক Android/Gradle প্রজেক্ট পাওয়া যায়নি।"
+            exit 1
+          fi
+          curl -s -F document=@"$APK_PATH" \
+            -F caption="✅ আপনার APK তৈরি হয়ে গেছে!" \
+            "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/sendDocument?chat_id=${{ github.event.client_payload.chat_id }}"
